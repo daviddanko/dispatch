@@ -1,0 +1,324 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dispatch</title>
+  <link rel="icon" type="image/png" href="/dispatch.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #e0e0e0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 60px 20px 20px;
+      background: #1a1a1a;
+    }
+
+    @media (max-width: 480px) {
+      body { padding: 32px 12px 12px; }
+    }
+
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #fff;
+      letter-spacing: -0.5px;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: #555;
+      margin-bottom: 48px;
+      letter-spacing: 0.5px;
+    }
+
+    @media (max-width: 480px) {
+      .subtitle { margin-bottom: 32px; }
+    }
+
+    .panel {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 20px;
+      padding: 32px;
+      width: 100%;
+      max-width: 520px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+    }
+
+    @media (max-width: 480px) {
+      .panel { padding: 20px; border-radius: 16px; }
+    }
+
+    .group-title {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: #666;
+      margin-bottom: 14px;
+      margin-top: 28px;
+      font-weight: 600;
+    }
+
+    .group-title:first-child { margin-top: 0; }
+
+    .btn-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 18px 24px;
+      border: none;
+      border-radius: 12px;
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.3px;
+      background: #e94560;
+      color: #fff;
+      transition: transform 0.15s, box-shadow 0.15s, background 0.2s;
+    }
+
+    .btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .btn:hover:not(:disabled) {
+      box-shadow: 0 0 20px rgba(233,69,96,0.5), 0 0 40px rgba(233,69,96,0.2);
+      transform: scale(1.01, 1.06);
+    }
+
+    .btn:active:not(:disabled) {
+      opacity: 0.7;
+    }
+
+    .empty {
+      color: #444;
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .toast-container {
+      position: fixed;
+      top: 24px;
+      right: 24px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    @media (max-width: 480px) {
+      .toast-container { top: auto; bottom: 24px; right: 12px; left: 12px; align-items: center; }
+      .toast { max-width: 100%; }
+    }
+
+    .toast {
+      pointer-events: auto;
+      padding: 14px 20px;
+      border-radius: 12px;
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 0.85rem;
+      font-weight: 500;
+      word-break: break-word;
+      max-width: 340px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+      animation: toastIn 0.35s ease;
+    }
+
+    .toast.ok {
+      background: rgba(34,197,94,0.12);
+      color: #6ee7a0;
+      border: 1px solid rgba(34,197,94,0.2);
+    }
+
+    .toast.warning {
+      background: rgba(234,179,8,0.12);
+      color: #fde047;
+      border: 1px solid rgba(234,179,8,0.25);
+    }
+
+    .toast.error {
+      background: rgba(248,113,113,0.14);
+      color: #fca5a5;
+      border: 1px solid rgba(248,113,113,0.25);
+    }
+
+    .toast.fade-out {
+      opacity: 0;
+    }
+
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateX(30px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+
+    .footer {
+      margin-top: auto;
+      padding-top: 48px;
+      font-size: 0.65rem;
+      color: #333;
+      letter-spacing: 1px;
+    }
+  </style>
+</head>
+<body>
+  <img src="/dispatch.png" alt="Dispatch" class="logo">
+  <h1>Dispatch</h1>
+  <p class="subtitle">Infrastructure control panel</p>
+
+  <div class="panel" id="panel"></div>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <div class="footer">v…</div>
+
+  <script>
+    var COOLDOWN = 2000;
+
+    function showToast(message, type) {
+      var container = document.getElementById('toastContainer');
+      var toast = document.createElement('div');
+      toast.className = 'toast ' + type;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(function() {
+        toast.classList.add('fade-out');
+        setTimeout(function() { toast.remove(); }, 300);
+      }, 3500);
+    }
+
+    function startCooldown(id, name, btn, seconds) {
+      btn.disabled = true;
+      btn.style.background = '#b03048';
+      btn.textContent = name + ' (' + seconds + 's)';
+      var remaining = seconds;
+      var interval = setInterval(function() {
+        remaining--;
+        if (remaining <= 0) {
+          clearInterval(interval);
+          localStorage.removeItem('dispatch_cooldown_' + id);
+          btn.disabled = false;
+          btn.style.background = '';
+          btn.textContent = name;
+        } else {
+          btn.textContent = name + ' (' + remaining + 's)';
+        }
+      }, 1000);
+    }
+
+    async function loadActions() {
+      var panel = document.getElementById('panel');
+      try {
+        var res = await fetch('/api/actions');
+        var actions = await res.json();
+        if (!actions || actions.length === 0) {
+          panel.innerHTML = '<div class="empty">No actions configured</div>';
+          return;
+        }
+
+        var groups = {};
+        actions.forEach(function(a) {
+          var g = a.group || 'Actions';
+          if (!groups[g]) groups[g] = [];
+          groups[g].push(a);
+        });
+
+        for (var group in groups) {
+          var title = document.createElement('div');
+          title.className = 'group-title';
+          title.textContent = group;
+          panel.appendChild(title);
+
+          var grid = document.createElement('div');
+          grid.className = 'btn-grid';
+          panel.appendChild(grid);
+
+          groups[group].forEach(function(a) {
+            var btn = document.createElement('button');
+            btn.className = 'btn';
+            btn.textContent = a.name;
+            btn._timer = a.timer || 0;
+            btn.addEventListener('click', function() { run(a.id, a.name, btn); });
+            grid.appendChild(btn);
+
+            if (a.timer > 0) {
+              var stored = localStorage.getItem('dispatch_cooldown_' + a.id);
+              if (stored) {
+                var remaining = Math.ceil((parseInt(stored) - Date.now()) / 1000);
+                if (remaining > 0) startCooldown(a.id, a.name, btn, remaining);
+              }
+            }
+          });
+        }
+      } catch (e) {
+        panel.innerHTML = '<div class="empty">Failed to load actions</div>';
+      }
+    }
+
+    async function run(id, name, btn) {
+      var originalText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Running...';
+
+      try {
+        var res = await fetch('/api/run/' + id, { method: 'POST' });
+        var data = await res.json();
+        showToast(data.message, !res.ok ? 'error' : (data.status === 'warning' ? 'warning' : 'ok'));
+
+        var timer = btn._timer || 0;
+        if (res.ok && timer > 0) {
+          localStorage.setItem('dispatch_cooldown_' + id, (Date.now() + timer * 1000).toString());
+          startCooldown(id, originalText, btn, timer);
+          return;
+        }
+      } catch (e) {
+        showToast('Network error: ' + e.message, 'error');
+      }
+
+      setTimeout(function() {
+        btn.disabled = false;
+        btn.textContent = originalText;
+      }, COOLDOWN);
+    }
+
+    async function loadVersion() {
+      try {
+        var res = await fetch('/api/version');
+        var data = await res.json();
+        document.querySelector('.footer').textContent = 'v' + data.version;
+      } catch(e) {}
+    }
+
+    loadActions();
+    loadVersion();
+  </script>
+</body>
+</html>
