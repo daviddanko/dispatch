@@ -266,6 +266,7 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 
 	fmt.Printf("%s Running action id=%s name=%q (%d step(s))\n", ts(), found.ID, found.Name, len(found.Steps))
 
+	var lastOutput string
 	for i, step := range found.Steps {
 		output, err := runStep(step)
 		if err != nil {
@@ -286,10 +287,15 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if output != "" {
 			fmt.Printf("%s Step %d output: %s\n", ts(), i+1, output)
+			lastOutput = output
 		}
 	}
 
-	json.NewEncoder(w).Encode(response{Status: "ok", Message: found.Name + " executed successfully"})
+	msg := found.Name + " executed successfully"
+	if lastOutput != "" {
+		msg = lastOutput
+	}
+	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg})
 }
 
 func main() {
