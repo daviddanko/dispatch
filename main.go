@@ -18,7 +18,7 @@ import (
 //go:embed assets/*
 var assets embed.FS
 
-const version = "1.2"
+const version = "1.3"
 
 var (
 	routerIP    string
