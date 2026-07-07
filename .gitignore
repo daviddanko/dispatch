@@ -1,0 +1,10 @@
+/dispatch
+config/
+actions.json
+*.env
+.env*
+id_ed25519*
+id_rsa*
+*.pem
+*.key
+.DS_Store

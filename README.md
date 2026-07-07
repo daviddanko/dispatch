@@ -132,6 +132,7 @@ Actions are defined in `/config/actions.json`. Dispatch watches the file and rel
 | `name` | Yes | Label shown on the button |
 | `group` | No | Groups buttons under a heading (default: `Actions`) |
 | `cmd` | Yes* | SSH command or HTTP URL. Use `steps` for multi-step actions |
+| `host` | No | SSH target for this action/step (default: `ROUTER_IP`). Set per-action, or per-step to override for just that step |
 | `method` | No | HTTP method — `GET`, `POST`, etc. (default: `GET`) |
 | `body` | No | Request body for HTTP actions |
 | `auth` | No | Basic auth credentials in `user:password` form |

@@ -34,6 +34,7 @@ type Step struct {
 	Method  string `json:"method"`
 	Body    string `json:"body"`
 	Auth    string `json:"auth"`
+	Host    string `json:"host"`
 	WarnOn  string `json:"warn_on"`
 	WarnMsg string `json:"warn_msg"`
 }
@@ -54,6 +55,7 @@ type actionFileEntry struct {
 	Method  string `json:"method"`
 	Body    string `json:"body"`
 	Auth    string `json:"auth"`
+	Host    string `json:"host"`
 	Steps   []Step `json:"steps"`
 	Timer   int    `json:"timer"`
 	WarnOn  string `json:"warn_on"`
@@ -90,11 +92,18 @@ func loadConfig() error {
 				if method == "" {
 					method = "GET"
 				}
+				host := s.Host
+				if host == "" {
+					host = a.Host
+				}
 				steps = append(steps, Step{
-					Cmd:    s.Cmd,
-					Method: strings.ToUpper(method),
-					Body:   s.Body,
-					Auth:   s.Auth,
+					Cmd:     s.Cmd,
+					Method:  strings.ToUpper(method),
+					Body:    s.Body,
+					Auth:    s.Auth,
+					Host:    host,
+					WarnOn:  s.WarnOn,
+					WarnMsg: s.WarnMsg,
 				})
 			}
 		} else if a.Cmd != "" {
@@ -107,6 +116,7 @@ func loadConfig() error {
 				Method:  strings.ToUpper(method),
 				Body:    a.Body,
 				Auth:    a.Auth,
+				Host:    a.Host,
 				WarnOn:  a.WarnOn,
 				WarnMsg: a.WarnMsg,
 			}}
@@ -153,14 +163,18 @@ func ts() string {
 	return time.Now().UTC().Format("2006-01-02 15:04:05")
 }
 
-func sshCmd(command string) (string, error) {
+func sshCmd(command, host string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+
+	if host == "" {
+		host = routerIP
+	}
 
 	args := []string{
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "ConnectTimeout=5",
-		fmt.Sprintf("root@%s", routerIP),
+		fmt.Sprintf("root@%s", host),
 		command,
 	}
 
@@ -219,7 +233,7 @@ func runStep(step Step) (string, error) {
 	if strings.HasPrefix(step.Cmd, "http://") || strings.HasPrefix(step.Cmd, "https://") {
 		return httpCall(step)
 	}
-	return sshCmd(step.Cmd)
+	return sshCmd(step.Cmd, step.Host)
 }
 
 func indexHandler(w http.ResponseWriter, r *http.Request) {
