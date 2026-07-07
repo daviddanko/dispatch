@@ -116,6 +116,14 @@
       opacity: 0.7;
     }
 
+    .btn.toggle.on {
+      background: #6d28d9;
+    }
+
+    .btn.toggle.on:hover:not(:disabled) {
+      box-shadow: 0 0 20px rgba(109,40,217,0.5), 0 0 40px rgba(109,40,217,0.2);
+    }
+
     .empty {
       color: #444;
       font-size: 0.9rem;
@@ -266,6 +274,19 @@
             btn.className = 'btn';
             btn.textContent = a.name;
             btn._timer = a.timer || 0;
+
+            if (a.toggle) {
+              btn.classList.add('toggle', 'off');
+              btn.dataset.state = 'off';
+              btn._onLabel = a.name_on || a.name;
+              btn._offLabel = a.name_off || a.name;
+              btn.textContent = btn._offLabel;
+              btn.addEventListener('click', function() { toggleAction(a.id, btn); });
+              grid.appendChild(btn);
+              refreshToggleState(a.id, btn);
+              return;
+            }
+
             btn.addEventListener('click', function() { run(a.id, a.name, btn); });
             grid.appendChild(btn);
 
@@ -307,6 +328,39 @@
         btn.disabled = false;
         btn.textContent = originalText;
       }, COOLDOWN);
+    }
+
+    function setToggleState(btn, on) {
+      btn.classList.toggle('on', on);
+      btn.classList.toggle('off', !on);
+      btn.dataset.state = on ? 'on' : 'off';
+      btn.textContent = on ? btn._onLabel : btn._offLabel;
+    }
+
+    async function refreshToggleState(id, btn) {
+      try {
+        var res = await fetch('/api/status/' + id);
+        var data = await res.json();
+        if (res.ok) setToggleState(btn, data.state === 'on');
+      } catch (e) {}
+    }
+
+    async function toggleAction(id, btn) {
+      btn.disabled = true;
+      var goingOn = btn.dataset.state !== 'on';
+      btn.textContent = goingOn ? 'Starting…' : 'Stopping…';
+
+      try {
+        var res = await fetch('/api/run/' + id, { method: 'POST' });
+        var data = await res.json();
+        showToast(data.message, !res.ok ? 'error' : (data.status === 'warning' ? 'warning' : 'ok'));
+        setToggleState(btn, res.ok && data.state ? data.state === 'on' : btn.dataset.state === 'on');
+      } catch (e) {
+        showToast('Network error: ' + e.message, 'error');
+        setToggleState(btn, btn.dataset.state === 'on');
+      }
+
+      btn.disabled = false;
     }
 
     async function loadVersion() {

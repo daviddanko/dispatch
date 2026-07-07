@@ -18,7 +18,7 @@ import (
 //go:embed assets/*
 var assets embed.FS
 
-const version = "1.3"
+const version = "1.4"
 
 var (
 	routerIP    string
@@ -40,31 +40,87 @@ type Step struct {
 }
 
 type Action struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Group string `json:"group"`
-	Timer int    `json:"timer,omitempty"`
-	Steps []Step `json:"-"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	NameOn     string `json:"name_on,omitempty"`
+	NameOff    string `json:"name_off,omitempty"`
+	Group      string `json:"group"`
+	Timer      int    `json:"timer,omitempty"`
+	Toggle     bool   `json:"toggle,omitempty"`
+	Steps      []Step `json:"-"`
+	StatusStep Step   `json:"-"`
+	OnSteps    []Step `json:"-"`
+	OffSteps   []Step `json:"-"`
 }
 
 type actionFileEntry struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Group   string `json:"group"`
-	Cmd     string `json:"cmd"`
-	Method  string `json:"method"`
-	Body    string `json:"body"`
-	Auth    string `json:"auth"`
-	Host    string `json:"host"`
-	Steps   []Step `json:"steps"`
-	Timer   int    `json:"timer"`
-	WarnOn  string `json:"warn_on"`
-	WarnMsg string `json:"warn_msg"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	NameOn    string `json:"name_on"`
+	NameOff   string `json:"name_off"`
+	Group     string `json:"group"`
+	Cmd       string `json:"cmd"`
+	Method    string `json:"method"`
+	Body      string `json:"body"`
+	Auth      string `json:"auth"`
+	Host      string `json:"host"`
+	Steps     []Step `json:"steps"`
+	Timer     int    `json:"timer"`
+	WarnOn    string `json:"warn_on"`
+	WarnMsg   string `json:"warn_msg"`
+	StatusCmd string `json:"status_cmd"`
+	CmdOn     string `json:"cmd_on"`
+	StepsOn   []Step `json:"steps_on"`
+	CmdOff    string `json:"cmd_off"`
+	StepsOff  []Step `json:"steps_off"`
 }
 
 type response struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
+	State   string `json:"state,omitempty"`
+}
+
+func buildSteps(cmd, method, body, auth, host, warnOn, warnMsg string, steps []Step, parentHost string) []Step {
+	if len(steps) > 0 {
+		result := make([]Step, 0, len(steps))
+		for _, s := range steps {
+			m := s.Method
+			if m == "" {
+				m = "GET"
+			}
+			h := s.Host
+			if h == "" {
+				h = parentHost
+			}
+			result = append(result, Step{
+				Cmd:     s.Cmd,
+				Method:  strings.ToUpper(m),
+				Body:    s.Body,
+				Auth:    s.Auth,
+				Host:    h,
+				WarnOn:  s.WarnOn,
+				WarnMsg: s.WarnMsg,
+			})
+		}
+		return result
+	}
+	if cmd != "" {
+		m := method
+		if m == "" {
+			m = "GET"
+		}
+		return []Step{{
+			Cmd:     cmd,
+			Method:  strings.ToUpper(m),
+			Body:    body,
+			Auth:    auth,
+			Host:    host,
+			WarnOn:  warnOn,
+			WarnMsg: warnMsg,
+		}}
+	}
+	return nil
 }
 
 func loadConfig() error {
@@ -85,49 +141,29 @@ func loadConfig() error {
 			group = "Actions"
 		}
 
-		var steps []Step
-		if len(a.Steps) > 0 {
-			for _, s := range a.Steps {
-				method := s.Method
-				if method == "" {
-					method = "GET"
-				}
-				host := s.Host
-				if host == "" {
-					host = a.Host
-				}
-				steps = append(steps, Step{
-					Cmd:     s.Cmd,
-					Method:  strings.ToUpper(method),
-					Body:    s.Body,
-					Auth:    s.Auth,
-					Host:    host,
-					WarnOn:  s.WarnOn,
-					WarnMsg: s.WarnMsg,
-				})
-			}
-		} else if a.Cmd != "" {
-			method := a.Method
-			if method == "" {
-				method = "GET"
-			}
-			steps = []Step{{
-				Cmd:     a.Cmd,
-				Method:  strings.ToUpper(method),
-				Body:    a.Body,
-				Auth:    a.Auth,
-				Host:    a.Host,
-				WarnOn:  a.WarnOn,
-				WarnMsg: a.WarnMsg,
-			}}
+		steps := buildSteps(a.Cmd, a.Method, a.Body, a.Auth, a.Host, a.WarnOn, a.WarnMsg, a.Steps, a.Host)
+
+		toggle := a.StatusCmd != ""
+		var statusStep Step
+		var onSteps, offSteps []Step
+		if toggle {
+			statusStep = Step{Cmd: a.StatusCmd, Host: a.Host}
+			onSteps = buildSteps(a.CmdOn, "", "", "", a.Host, "", "", a.StepsOn, a.Host)
+			offSteps = buildSteps(a.CmdOff, "", "", "", a.Host, "", "", a.StepsOff, a.Host)
 		}
 
 		newActions = append(newActions, Action{
-			ID:    a.ID,
-			Name:  a.Name,
-			Group: group,
-			Timer: a.Timer,
-			Steps: steps,
+			ID:         a.ID,
+			Name:       a.Name,
+			NameOn:     a.NameOn,
+			NameOff:    a.NameOff,
+			Group:      group,
+			Timer:      a.Timer,
+			Toggle:     toggle,
+			Steps:      steps,
+			StatusStep: statusStep,
+			OnSteps:    onSteps,
+			OffSteps:   offSteps,
 		})
 	}
 
@@ -159,6 +195,18 @@ func watchConfig() {
 	}
 }
 
+func summarize(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexAny(s, "\n\r"); i != -1 {
+		s = strings.TrimSpace(s[i+1:])
+	}
+	const maxLen = 160
+	if len(s) > maxLen {
+		s = s[:maxLen] + "…"
+	}
+	return s
+}
+
 func ts() string {
 	return time.Now().UTC().Format("2006-01-02 15:04:05")
 }
@@ -170,11 +218,15 @@ func sshCmd(command, host string) (string, error) {
 	if host == "" {
 		host = routerIP
 	}
+	target := host
+	if !strings.Contains(target, "@") {
+		target = fmt.Sprintf("root@%s", target)
+	}
 
 	args := []string{
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "ConnectTimeout=5",
-		fmt.Sprintf("root@%s", host),
+		target,
 		command,
 	}
 
@@ -278,24 +330,38 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fmt.Printf("%s Running action id=%s name=%q (%d step(s))\n", ts(), found.ID, found.Name, len(found.Steps))
+	steps := found.Steps
+	newState := ""
+	if found.Toggle {
+		statusOut, statusErr := runStep(found.StatusStep)
+		isOn := statusErr == nil && strings.EqualFold(strings.TrimSpace(statusOut), "true")
+		if isOn {
+			steps = found.OffSteps
+			newState = "off"
+		} else {
+			steps = found.OnSteps
+			newState = "on"
+		}
+	}
+
+	fmt.Printf("%s Running action id=%s name=%q (%d step(s))\n", ts(), found.ID, found.Name, len(steps))
 
 	var lastOutput string
-	for i, step := range found.Steps {
+	for i, step := range steps {
 		output, err := runStep(step)
 		if err != nil {
 			if step.WarnOn != "" && strings.Contains(err.Error(), step.WarnOn) {
 				msg := step.WarnMsg
 				if msg == "" {
-					msg = err.Error()
+					msg = summarize(err.Error())
 				}
-				json.NewEncoder(w).Encode(response{Status: "warning", Message: msg})
+				json.NewEncoder(w).Encode(response{Status: "warning", Message: msg, State: newState})
 				return
 			}
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(response{
 				Status:  "error",
-				Message: fmt.Sprintf("Step %d failed: %s", i+1, err.Error()),
+				Message: fmt.Sprintf("Step %d failed: %s", i+1, summarize(err.Error())),
 			})
 			return
 		}
@@ -305,11 +371,47 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	msg := found.Name + " executed successfully"
-	if lastOutput != "" {
-		msg = lastOutput
+	var msg string
+	switch {
+	case found.Toggle && newState == "on":
+		msg = found.Name + " started"
+	case found.Toggle && newState == "off":
+		msg = found.Name + " stopped"
+	case lastOutput != "":
+		msg = summarize(lastOutput)
+	default:
+		msg = found.Name + " executed successfully"
 	}
-	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg})
+	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg, State: newState})
+}
+
+func statusHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	id := strings.TrimPrefix(r.URL.Path, "/api/status/")
+
+	actionsMu.RLock()
+	var found *Action
+	for i := range actions {
+		if actions[i].ID == id {
+			found = &actions[i]
+			break
+		}
+	}
+	actionsMu.RUnlock()
+
+	if found == nil || !found.Toggle {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(response{Status: "error", Message: "Toggle action not found"})
+		return
+	}
+
+	out, err := runStep(found.StatusStep)
+	state := "off"
+	if err == nil && strings.EqualFold(strings.TrimSpace(out), "true") {
+		state = "on"
+	}
+	json.NewEncoder(w).Encode(response{Status: "ok", State: state})
 }
 
 func main() {
@@ -339,6 +441,7 @@ func main() {
 	http.HandleFunc("/", indexHandler)
 	http.HandleFunc("/api/actions", actionsHandler)
 	http.HandleFunc("/api/run/", runHandler)
+	http.HandleFunc("/api/status/", statusHandler)
 	http.HandleFunc("/dispatch.png", func(w http.ResponseWriter, r *http.Request) {
 		data, err := assets.ReadFile("assets/dispatch.png")
 		if err != nil {

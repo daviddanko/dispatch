@@ -108,6 +108,28 @@ Actions are defined in `/config/actions.json`. Dispatch watches the file and rel
 ]
 ```
 
+### Toggle action
+
+A single stateful button that shows red/purple based on a status check, with its own label per state, and runs a different command depending on which state it's in — handy for containers you start/stop rather than fire-and-forget commands.
+
+```json
+[
+  {
+    "id": "stirling-pdf",
+    "name": "Stirling PDF",
+    "name_off": "Start Stirling PDF",
+    "name_on": "Stop & Remove Stirling PDF",
+    "group": "Tools",
+    "host": "user@192.168.1.50",
+    "status_cmd": "docker inspect -f '{{.State.Running}}' stirling-pdf 2>/dev/null",
+    "cmd_on": "docker compose -f /home/user/docker/tools/docker-compose.stirling.yml up -d",
+    "cmd_off": "docker compose -f /home/user/docker/tools/docker-compose.stirling.yml down --rmi all"
+  }
+]
+```
+
+`status_cmd` is polled on page load (and after each click) to color the button — output `true` means on (purple), anything else (including a failed/erroring command, e.g. container doesn't exist) means off (red). Clicking the button runs `cmd_on`/`steps_on` if currently off, or `cmd_off`/`steps_off` if currently on. `name` is used for log lines and toast messages ("Stirling PDF started"/"stopped"); `name_on`/`name_off` override the button label per state.
+
 ### With a countdown timer
 
 ```json
@@ -132,7 +154,7 @@ Actions are defined in `/config/actions.json`. Dispatch watches the file and rel
 | `name` | Yes | Label shown on the button |
 | `group` | No | Groups buttons under a heading (default: `Actions`) |
 | `cmd` | Yes* | SSH command or HTTP URL. Use `steps` for multi-step actions |
-| `host` | No | SSH target for this action/step (default: `ROUTER_IP`). Set per-action, or per-step to override for just that step |
+| `host` | No | SSH target for this action/step (default: `ROUTER_IP`, as `root`). Accepts `host` (uses `root@host`) or `user@host` for a non-root user. Set per-action, or per-step to override for just that step |
 | `method` | No | HTTP method — `GET`, `POST`, etc. (default: `GET`) |
 | `body` | No | Request body for HTTP actions |
 | `auth` | No | Basic auth credentials in `user:password` form |
@@ -140,6 +162,10 @@ Actions are defined in `/config/actions.json`. Dispatch watches the file and rel
 | `timer` | No | Countdown duration in seconds shown in the UI |
 | `warn_on` | No | String — if the error contains this, show a warning instead of an error |
 | `warn_msg` | No | Custom message to display when `warn_on` matches |
+| `status_cmd` | No | Presence makes this a toggle action. SSH command whose output (`true`/anything else) determines on/off state |
+| `cmd_on` / `steps_on` | No* | Command(s) run when the toggle is off and gets clicked. *Required for toggle actions |
+| `cmd_off` / `steps_off` | No* | Command(s) run when the toggle is on and gets clicked. *Required for toggle actions |
+| `name_on` / `name_off` | No | Toggle-only. Overrides the button label per state (default: `name` for both) |
 
 ---
 
@@ -154,6 +180,7 @@ Actions are defined in `/config/actions.json`. Dispatch watches the file and rel
 ## API
 
 - `GET /api/actions` — list all configured actions
-- `POST /api/run/{id}` — run an action by ID
+- `POST /api/run/{id}` — run an action by ID (for toggle actions, runs whichever of `cmd_on`/`cmd_off` applies)
+- `GET /api/status/{id}` — current on/off state of a toggle action
 - `GET /api/version` — current version
 - `GET /health` — health check (`200 OK`)
