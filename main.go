@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -18,16 +20,57 @@ import (
 //go:embed assets/*
 var assets embed.FS
 
-const version = "1.4"
+const version = "1.5"
 
 var (
-	routerIP    string
-	configPath  string
-	actions     []Action
-	actionsMu   sync.RWMutex
-	lastModTime time.Time
-	httpClient  = &http.Client{Timeout: 15 * time.Second}
+	routerIP       string
+	configPath     string
+	envPath        string
+	actions        []Action
+	actionsMu      sync.RWMutex
+	lastModTime    time.Time
+	lastEnvModTime time.Time
+	envVars        = map[string]string{}
+	httpClient     = &http.Client{Timeout: 15 * time.Second}
 )
+
+var placeholderPattern = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
+
+func loadEnvFile() {
+	data, err := os.ReadFile(envPath)
+	if err != nil {
+		envVars = map[string]string{}
+		return
+	}
+
+	vars := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		vars[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(val), `"'`)
+	}
+	envVars = vars
+}
+
+func expandPlaceholders(data []byte) []byte {
+	return placeholderPattern.ReplaceAllFunc(data, func(match []byte) []byte {
+		key := placeholderPattern.FindSubmatch(match)[1]
+		val, ok := envVars[string(key)]
+		if !ok {
+			return match
+		}
+		// {{VAR}} always sits inside an existing JSON string literal, so
+		// JSON-escape the value and strip the Marshal-added outer quotes.
+		escaped, _ := json.Marshal(val)
+		return escaped[1 : len(escaped)-1]
+	})
+}
 
 type Step struct {
 	Cmd     string `json:"cmd"`
@@ -40,39 +83,46 @@ type Step struct {
 }
 
 type Action struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	NameOn     string `json:"name_on,omitempty"`
-	NameOff    string `json:"name_off,omitempty"`
-	Group      string `json:"group"`
-	Timer      int    `json:"timer,omitempty"`
-	Toggle     bool   `json:"toggle,omitempty"`
-	Steps      []Step `json:"-"`
-	StatusStep Step   `json:"-"`
-	OnSteps    []Step `json:"-"`
-	OffSteps   []Step `json:"-"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	NameOn      string `json:"name_on,omitempty"`
+	NameOff     string `json:"name_off,omitempty"`
+	ColorOn     string `json:"color_on,omitempty"`
+	ColorOff    string `json:"color_off,omitempty"`
+	Group       string `json:"group"`
+	Timer       int    `json:"timer,omitempty"`
+	Toggle      bool   `json:"toggle,omitempty"`
+	StatusMatch string `json:"-"`
+	Steps       []Step `json:"-"`
+	StatusStep  Step   `json:"-"`
+	OnSteps     []Step `json:"-"`
+	OffSteps    []Step `json:"-"`
 }
 
 type actionFileEntry struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	NameOn    string `json:"name_on"`
-	NameOff   string `json:"name_off"`
-	Group     string `json:"group"`
-	Cmd       string `json:"cmd"`
-	Method    string `json:"method"`
-	Body      string `json:"body"`
-	Auth      string `json:"auth"`
-	Host      string `json:"host"`
-	Steps     []Step `json:"steps"`
-	Timer     int    `json:"timer"`
-	WarnOn    string `json:"warn_on"`
-	WarnMsg   string `json:"warn_msg"`
-	StatusCmd string `json:"status_cmd"`
-	CmdOn     string `json:"cmd_on"`
-	StepsOn   []Step `json:"steps_on"`
-	CmdOff    string `json:"cmd_off"`
-	StepsOff  []Step `json:"steps_off"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	NameOn      string `json:"name_on"`
+	NameOff     string `json:"name_off"`
+	ColorOn     string `json:"color_on"`
+	ColorOff    string `json:"color_off"`
+	Group       string `json:"group"`
+	Cmd         string `json:"cmd"`
+	Method      string `json:"method"`
+	Body        string `json:"body"`
+	Auth        string `json:"auth"`
+	Host        string `json:"host"`
+	Steps       []Step `json:"steps"`
+	Timer       int    `json:"timer"`
+	WarnOn      string `json:"warn_on"`
+	WarnMsg     string `json:"warn_msg"`
+	StatusCmd   string `json:"status_cmd"`
+	StatusAuth  string `json:"status_auth"`
+	StatusMatch string `json:"status_match"`
+	CmdOn       string `json:"cmd_on"`
+	StepsOn     []Step `json:"steps_on"`
+	CmdOff      string `json:"cmd_off"`
+	StepsOff    []Step `json:"steps_off"`
 }
 
 type response struct {
@@ -129,6 +179,9 @@ func loadConfig() error {
 		return fmt.Errorf("failed to read %s: %v", configPath, err)
 	}
 
+	loadEnvFile()
+	data = expandPlaceholders(data)
+
 	var parsed []actionFileEntry
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return fmt.Errorf("failed to parse %s: %v", configPath, err)
@@ -147,23 +200,26 @@ func loadConfig() error {
 		var statusStep Step
 		var onSteps, offSteps []Step
 		if toggle {
-			statusStep = Step{Cmd: a.StatusCmd, Host: a.Host}
+			statusStep = Step{Cmd: a.StatusCmd, Host: a.Host, Auth: a.StatusAuth}
 			onSteps = buildSteps(a.CmdOn, "", "", "", a.Host, "", "", a.StepsOn, a.Host)
 			offSteps = buildSteps(a.CmdOff, "", "", "", a.Host, "", "", a.StepsOff, a.Host)
 		}
 
 		newActions = append(newActions, Action{
-			ID:         a.ID,
-			Name:       a.Name,
-			NameOn:     a.NameOn,
-			NameOff:    a.NameOff,
-			Group:      group,
-			Timer:      a.Timer,
-			Toggle:     toggle,
-			Steps:      steps,
-			StatusStep: statusStep,
-			OnSteps:    onSteps,
-			OffSteps:   offSteps,
+			ID:          a.ID,
+			Name:        a.Name,
+			NameOn:      a.NameOn,
+			NameOff:     a.NameOff,
+			ColorOn:     a.ColorOn,
+			ColorOff:    a.ColorOff,
+			Group:       group,
+			Timer:       a.Timer,
+			Toggle:      toggle,
+			StatusMatch: a.StatusMatch,
+			Steps:       steps,
+			StatusStep:  statusStep,
+			OnSteps:     onSteps,
+			OffSteps:    offSteps,
 		})
 	}
 
@@ -181,7 +237,14 @@ func watchConfig() {
 		if err != nil {
 			continue
 		}
-		if info.ModTime().After(lastModTime) {
+
+		envChanged := false
+		if envInfo, err := os.Stat(envPath); err == nil && envInfo.ModTime().After(lastEnvModTime) {
+			lastEnvModTime = envInfo.ModTime()
+			envChanged = true
+		}
+
+		if info.ModTime().After(lastModTime) || envChanged {
 			lastModTime = info.ModTime()
 			if err := loadConfig(); err != nil {
 				fmt.Printf("%s ERROR: %v\n", ts(), err)
@@ -193,6 +256,20 @@ func watchConfig() {
 			}
 		}
 	}
+}
+
+func toggleIsOn(a *Action, statusOut string, statusErr error) bool {
+	if statusErr != nil {
+		return false
+	}
+	if a.StatusMatch != "" {
+		return strings.Contains(statusOut, a.StatusMatch)
+	}
+	out := strings.TrimSpace(statusOut)
+	if i := strings.LastIndexAny(out, "\n\r"); i != -1 {
+		out = strings.TrimSpace(out[i+1:])
+	}
+	return strings.EqualFold(out, "true")
 }
 
 func summarize(s string) string {
@@ -212,7 +289,7 @@ func ts() string {
 }
 
 func sshCmd(command, host string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	if host == "" {
@@ -334,7 +411,7 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	newState := ""
 	if found.Toggle {
 		statusOut, statusErr := runStep(found.StatusStep)
-		isOn := statusErr == nil && strings.EqualFold(strings.TrimSpace(statusOut), "true")
+		isOn := toggleIsOn(found, statusOut, statusErr)
 		if isOn {
 			steps = found.OffSteps
 			newState = "off"
@@ -408,7 +485,7 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 
 	out, err := runStep(found.StatusStep)
 	state := "off"
-	if err == nil && strings.EqualFold(strings.TrimSpace(out), "true") {
+	if toggleIsOn(found, out, err) {
 		state = "on"
 	}
 	json.NewEncoder(w).Encode(response{Status: "ok", State: state})
@@ -421,6 +498,10 @@ func main() {
 	}
 
 	configPath = "/config/actions.json"
+	envPath = filepath.Join(filepath.Dir(configPath), ".env")
+	if envInfo, err := os.Stat(envPath); err == nil {
+		lastEnvModTime = envInfo.ModTime()
+	}
 
 	info, err := os.Stat(configPath)
 	if err != nil {

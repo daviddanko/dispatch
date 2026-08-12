@@ -108,7 +108,7 @@
     }
 
     .btn:hover:not(:disabled) {
-      box-shadow: 0 0 20px rgba(233,69,96,0.5), 0 0 40px rgba(233,69,96,0.2);
+      box-shadow: 0 0 20px color-mix(in srgb, var(--btn-color, #e94560) 50%, transparent), 0 0 40px color-mix(in srgb, var(--btn-color, #e94560) 20%, transparent);
       transform: scale(1.01, 1.06);
     }
 
@@ -117,11 +117,11 @@
     }
 
     .btn.toggle.on {
-      background: #6d28d9;
+      background: #0284c7;
     }
 
-    .btn.toggle.on:hover:not(:disabled) {
-      box-shadow: 0 0 20px rgba(109,40,217,0.5), 0 0 40px rgba(109,40,217,0.2);
+    .btn.toggle.off {
+      background: #e94560;
     }
 
     .empty {
@@ -225,7 +225,7 @@
 
     function startCooldown(id, name, btn, seconds) {
       btn.disabled = true;
-      btn.style.background = '#b03048';
+      btn.style.background = '#0284c7';
       btn.textContent = name + ' (' + seconds + 's)';
       var remaining = seconds;
       var interval = setInterval(function() {
@@ -280,12 +280,20 @@
               btn.dataset.state = 'off';
               btn._onLabel = a.name_on || a.name;
               btn._offLabel = a.name_off || a.name;
+              btn._onColor = a.color_on || '';
+              btn._offColor = a.color_off || '';
               btn.textContent = btn._offLabel;
               btn.addEventListener('click', function() { toggleAction(a.id, btn); });
               grid.appendChild(btn);
               refreshToggleState(a.id, btn);
               return;
             }
+
+            if (a.color_on) {
+              btn.style.background = a.color_on;
+              btn.style.setProperty('--btn-color', a.color_on);
+            }
+            btn._onLabel = a.name_on || null;
 
             btn.addEventListener('click', function() { run(a.id, a.name, btn); });
             grid.appendChild(btn);
@@ -314,6 +322,8 @@
         var data = await res.json();
         showToast(data.message, !res.ok ? 'error' : (data.status === 'warning' ? 'warning' : 'ok'));
 
+        if (res.ok && btn._onLabel) originalText = btn._onLabel;
+
         var timer = btn._timer || 0;
         if (res.ok && timer > 0) {
           localStorage.setItem('dispatch_cooldown_' + id, (Date.now() + timer * 1000).toString());
@@ -335,6 +345,9 @@
       btn.classList.toggle('off', !on);
       btn.dataset.state = on ? 'on' : 'off';
       btn.textContent = on ? btn._onLabel : btn._offLabel;
+      var color = (on ? btn._onColor : btn._offColor) || (on ? '#0284c7' : '#e94560');
+      btn.style.background = color;
+      btn.style.setProperty('--btn-color', color);
     }
 
     async function refreshToggleState(id, btn) {

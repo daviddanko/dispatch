@@ -59,6 +59,31 @@ Open **http://your-server:5099** in a browser.
 
 ---
 
+## Secrets & variables
+
+Keep MAC addresses, passwords, tokens, etc. out of `actions.json` by placing a `.env` file next to it (`./config/.env`), then referencing values with `{{VAR_NAME}}` anywhere in `actions.json`. Dispatch expands these before parsing the file, and reloads on changes to either file.
+
+```
+# ./config/.env
+PHONE_MAC=AA:BB:CC:DD:EE:FF
+PROWLARR_HOST=user@server.example.com
+STIRLING_AUTH=admin:hunter2
+```
+
+```json
+[
+  {
+    "id": "kick",
+    "name": "Kick Phone Off Wifi",
+    "cmd": "iw dev phy1-ap0 station del {{PHONE_MAC}}"
+  }
+]
+```
+
+`{{VAR_NAME}}` is used instead of shell-style `$VAR`/`${VAR}` because `cmd` fields often contain real shell scripts (`$!`, `$(date +%s)`, etc.) — a `$`-based syntax would collide with that. A placeholder with no matching key in `.env` is left as-is.
+
+---
+
 ## Actions config
 
 Actions are defined in `/config/actions.json`. Dispatch watches the file and reloads automatically.
@@ -162,10 +187,13 @@ A single stateful button that shows red/purple based on a status check, with its
 | `timer` | No | Countdown duration in seconds shown in the UI |
 | `warn_on` | No | String — if the error contains this, show a warning instead of an error |
 | `warn_msg` | No | Custom message to display when `warn_on` matches |
-| `status_cmd` | No | Presence makes this a toggle action. SSH command whose output (`true`/anything else) determines on/off state |
+| `status_cmd` | No | Presence makes this a toggle action. SSH command or HTTP(S) URL whose output determines on/off state — by default the output must equal `true` exactly, or see `status_match` |
+| `status_auth` | No | Basic auth for `status_cmd`, `user:password` form (only relevant when `status_cmd` is an HTTP(S) URL) |
+| `status_match` | No | If set, the toggle is "on" when `status_cmd`'s output *contains* this string, instead of requiring an exact `true` match — use this to check a raw JSON/text API response without needing SSH |
 | `cmd_on` / `steps_on` | No* | Command(s) run when the toggle is off and gets clicked. *Required for toggle actions |
 | `cmd_off` / `steps_off` | No* | Command(s) run when the toggle is on and gets clicked. *Required for toggle actions |
 | `name_on` / `name_off` | No | Toggle-only. Overrides the button label per state (default: `name` for both) |
+| `color_on` / `color_off` | No | Overrides the button background color (default: dark blue on / red off for toggles, red for regular buttons). Toggle actions use both per state; regular actions only look at `color_on` |
 
 ---
 
