@@ -451,9 +451,17 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	var msg string
 	switch {
 	case found.Toggle && newState == "on":
-		msg = found.Name + " started"
+		if found.NameOn != "" {
+			msg = found.NameOn
+		} else {
+			msg = found.Name + " started"
+		}
 	case found.Toggle && newState == "off":
-		msg = found.Name + " stopped"
+		if found.NameOff != "" {
+			msg = found.NameOff
+		} else {
+			msg = found.Name + " stopped"
+		}
 	case lastOutput != "":
 		msg = summarize(lastOutput)
 	default:
