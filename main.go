@@ -87,6 +87,8 @@ type Action struct {
 	Name        string `json:"name"`
 	NameOn      string `json:"name_on,omitempty"`
 	NameOff     string `json:"name_off,omitempty"`
+	MsgOn       string `json:"-"`
+	MsgOff      string `json:"-"`
 	ColorOn     string `json:"color_on,omitempty"`
 	ColorOff    string `json:"color_off,omitempty"`
 	Group       string `json:"group"`
@@ -104,6 +106,8 @@ type actionFileEntry struct {
 	Name        string `json:"name"`
 	NameOn      string `json:"name_on"`
 	NameOff     string `json:"name_off"`
+	MsgOn       string `json:"msg_on"`
+	MsgOff      string `json:"msg_off"`
 	ColorOn     string `json:"color_on"`
 	ColorOff    string `json:"color_off"`
 	Group       string `json:"group"`
@@ -210,6 +214,8 @@ func loadConfig() error {
 			Name:        a.Name,
 			NameOn:      a.NameOn,
 			NameOff:     a.NameOff,
+			MsgOn:       a.MsgOn,
+			MsgOff:      a.MsgOff,
 			ColorOn:     a.ColorOn,
 			ColorOff:    a.ColorOff,
 			Group:       group,
@@ -451,15 +457,21 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	var msg string
 	switch {
 	case found.Toggle && newState == "on":
-		if found.NameOn != "" {
+		switch {
+		case found.MsgOn != "":
+			msg = found.MsgOn
+		case found.NameOn != "":
 			msg = found.NameOn
-		} else {
+		default:
 			msg = found.Name + " started"
 		}
 	case found.Toggle && newState == "off":
-		if found.NameOff != "" {
+		switch {
+		case found.MsgOff != "":
+			msg = found.MsgOff
+		case found.NameOff != "":
 			msg = found.NameOff
-		} else {
+		default:
 			msg = found.Name + " stopped"
 		}
 	case lastOutput != "":
