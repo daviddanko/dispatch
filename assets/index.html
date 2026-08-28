@@ -209,6 +209,7 @@
 
   <script>
     var COOLDOWN = 2000;
+    var toggleBtns = [];
 
     function showToast(message, type) {
       var container = document.getElementById('toastContainer');
@@ -283,6 +284,8 @@
               btn._onColor = a.color_on || '';
               btn._offColor = a.color_off || '';
               btn.textContent = btn._offLabel;
+              btn._id = a.id;
+              toggleBtns.push(btn);
               btn.addEventListener('click', function() { toggleAction(a.id, btn); });
               grid.appendChild(btn);
               refreshToggleState(a.id, btn);
@@ -340,23 +343,64 @@
       }, COOLDOWN);
     }
 
-    function setToggleState(btn, on) {
+    function fmtCountdown(sec) {
+      var m = Math.floor(sec / 60), s = sec % 60;
+      return m + ':' + (s < 10 ? '0' : '') + s;
+    }
+
+    function updateToggleLabel(btn) {
+      var on = btn.dataset.state === 'on';
+      if (on && btn._autoOffAt) {
+        var rem = Math.round((btn._autoOffAt - Date.now()) / 1000);
+        if (rem > 0) {
+          btn.textContent = btn._onLabel + ' · ' + fmtCountdown(rem);
+          return;
+        }
+      }
+      btn.textContent = on ? btn._onLabel : btn._offLabel;
+    }
+
+    function setToggleState(btn, on, autoOffAt) {
       btn.classList.toggle('on', on);
       btn.classList.toggle('off', !on);
       btn.dataset.state = on ? 'on' : 'off';
-      btn.textContent = on ? btn._onLabel : btn._offLabel;
+      btn._autoOffAt = (on && autoOffAt) ? autoOffAt * 1000 : 0;
       var color = (on ? btn._onColor : btn._offColor) || (on ? '#0284c7' : '#e94560');
       btn.style.background = color;
       btn.style.setProperty('--btn-color', color);
+      updateToggleLabel(btn);
     }
 
     async function refreshToggleState(id, btn) {
       try {
         var res = await fetch('/api/status/' + id);
         var data = await res.json();
-        if (res.ok) setToggleState(btn, data.state === 'on');
+        if (res.ok) setToggleState(btn, data.state === 'on', data.auto_off_at);
       } catch (e) {}
     }
+
+    // Tick countdowns every second; when one expires, immediately re-check state.
+    setInterval(function() {
+      toggleBtns.forEach(function(btn) {
+        if (btn.dataset.state !== 'on' || !btn._autoOffAt) return;
+        if (btn._autoOffAt - Date.now() <= 0) {
+          if (!btn._expiring) {
+            btn._expiring = true;
+            refreshToggleState(btn._id, btn).finally(function() { btn._expiring = false; });
+          }
+        } else {
+          updateToggleLabel(btn);
+        }
+      });
+    }, 1000);
+
+    // Poll toggle state so external/auto changes show without a manual refresh.
+    setInterval(function() {
+      if (document.visibilityState !== 'visible') return;
+      toggleBtns.forEach(function(btn) {
+        if (!btn.disabled) refreshToggleState(btn._id, btn);
+      });
+    }, 15000);
 
     async function toggleAction(id, btn) {
       btn.disabled = true;
@@ -367,10 +411,10 @@
         var res = await fetch('/api/run/' + id, { method: 'POST' });
         var data = await res.json();
         showToast(data.message, !res.ok ? 'error' : (data.status === 'warning' ? 'warning' : 'ok'));
-        setToggleState(btn, res.ok && data.state ? data.state === 'on' : btn.dataset.state === 'on');
+        setToggleState(btn, res.ok && data.state ? data.state === 'on' : btn.dataset.state === 'on', data.auto_off_at);
       } catch (e) {
         showToast('Network error: ' + e.message, 'error');
-        setToggleState(btn, btn.dataset.state === 'on');
+        setToggleState(btn, btn.dataset.state === 'on', btn._autoOffAt ? btn._autoOffAt / 1000 : 0);
       }
 
       btn.disabled = false;

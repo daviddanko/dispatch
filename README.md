@@ -192,6 +192,7 @@ A single stateful button that shows red/purple based on a status check, with its
 | `status_match` | No | If set, the toggle is "on" when `status_cmd`'s output *contains* this string, instead of requiring an exact `true` match — use this to check a raw JSON/text API response without needing SSH |
 | `cmd_on` / `steps_on` | No* | Command(s) run when the toggle is off and gets clicked. *Required for toggle actions |
 | `cmd_off` / `steps_off` | No* | Command(s) run when the toggle is on and gets clicked. *Required for toggle actions |
+| `auto_off` | No | Toggle-only. Seconds after a successful turn-on to automatically run the off steps. Handled in-process by Dispatch, so it survives the SSH session (but not a Dispatch restart within the window) |
 | `name_on` / `name_off` | No | Toggle-only. Overrides the button label per state (default: `name` for both) |
 | `color_on` / `color_off` | No | Overrides the button background color (default: dark blue on / red off for toggles, red for regular buttons). Toggle actions use both per state; regular actions only look at `color_on` |
 

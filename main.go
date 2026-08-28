@@ -32,6 +32,12 @@ var (
 	lastEnvModTime time.Time
 	envVars        = map[string]string{}
 	httpClient     = &http.Client{Timeout: 15 * time.Second}
+
+	autoOff = struct {
+		sync.Mutex
+		at     map[string]time.Time
+		timers map[string]*time.Timer
+	}{at: map[string]time.Time{}, timers: map[string]*time.Timer{}}
 )
 
 var placeholderPattern = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
@@ -93,6 +99,7 @@ type Action struct {
 	ColorOff    string `json:"color_off,omitempty"`
 	Group       string `json:"group"`
 	Timer       int    `json:"timer,omitempty"`
+	AutoOff     int    `json:"-"`
 	Toggle      bool   `json:"toggle,omitempty"`
 	StatusMatch string `json:"-"`
 	Steps       []Step `json:"-"`
@@ -118,6 +125,7 @@ type actionFileEntry struct {
 	Host        string `json:"host"`
 	Steps       []Step `json:"steps"`
 	Timer       int    `json:"timer"`
+	AutoOff     int    `json:"auto_off"`
 	WarnOn      string `json:"warn_on"`
 	WarnMsg     string `json:"warn_msg"`
 	StatusCmd   string `json:"status_cmd"`
@@ -130,9 +138,57 @@ type actionFileEntry struct {
 }
 
 type response struct {
-	Status  string `json:"status"`
-	Message string `json:"message"`
-	State   string `json:"state,omitempty"`
+	Status    string `json:"status"`
+	Message   string `json:"message"`
+	State     string `json:"state,omitempty"`
+	AutoOffAt int64  `json:"auto_off_at,omitempty"`
+}
+
+// scheduleAutoOff (re)arms the in-process timer that runs offSteps after delay.
+func scheduleAutoOff(id, name string, delay time.Duration, offSteps []Step) time.Time {
+	fireAt := time.Now().Add(delay)
+	autoOff.Lock()
+	defer autoOff.Unlock()
+	if t := autoOff.timers[id]; t != nil {
+		t.Stop()
+	}
+	autoOff.at[id] = fireAt
+	autoOff.timers[id] = time.AfterFunc(delay, func() {
+		fmt.Printf("%s Running auto-off for %q\n", ts(), name)
+		for i, step := range offSteps {
+			if out, err := runStep(step); err != nil {
+				fmt.Printf("%s Auto-off %q step %d failed: %s\n", ts(), name, i+1, summarize(err.Error()))
+			} else if out != "" {
+				fmt.Printf("%s Auto-off %q step %d output: %s\n", ts(), name, i+1, out)
+			}
+		}
+		autoOff.Lock()
+		delete(autoOff.at, id)
+		delete(autoOff.timers, id)
+		autoOff.Unlock()
+	})
+	return fireAt
+}
+
+// cancelAutoOff clears any pending auto-off timer for id (e.g. toggled off early).
+func cancelAutoOff(id string) {
+	autoOff.Lock()
+	defer autoOff.Unlock()
+	if t := autoOff.timers[id]; t != nil {
+		t.Stop()
+	}
+	delete(autoOff.at, id)
+	delete(autoOff.timers, id)
+}
+
+// autoOffAt returns the unix time a pending auto-off will fire, or 0 if none.
+func autoOffAt(id string) int64 {
+	autoOff.Lock()
+	defer autoOff.Unlock()
+	if at, ok := autoOff.at[id]; ok {
+		return at.Unix()
+	}
+	return 0
 }
 
 func buildSteps(cmd, method, body, auth, host, warnOn, warnMsg string, steps []Step, parentHost string) []Step {
@@ -220,6 +276,7 @@ func loadConfig() error {
 			ColorOff:    a.ColorOff,
 			Group:       group,
 			Timer:       a.Timer,
+			AutoOff:     a.AutoOff,
 			Toggle:      toggle,
 			StatusMatch: a.StatusMatch,
 			Steps:       steps,
@@ -430,16 +487,16 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	fmt.Printf("%s Running action id=%s name=%q (%d step(s))\n", ts(), found.ID, found.Name, len(steps))
 
 	var lastOutput string
+	var warnMsg string
 	for i, step := range steps {
 		output, err := runStep(step)
 		if err != nil {
 			if step.WarnOn != "" && strings.Contains(err.Error(), step.WarnOn) {
-				msg := step.WarnMsg
-				if msg == "" {
-					msg = summarize(err.Error())
+				warnMsg = step.WarnMsg
+				if warnMsg == "" {
+					warnMsg = summarize(err.Error())
 				}
-				json.NewEncoder(w).Encode(response{Status: "warning", Message: msg, State: newState})
-				return
+				continue
 			}
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(response{
@@ -452,6 +509,21 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 			fmt.Printf("%s Step %d output: %s\n", ts(), i+1, output)
 			lastOutput = output
 		}
+	}
+
+	var offAt int64
+	if found.Toggle && newState == "on" && found.AutoOff > 0 {
+		delay := time.Duration(found.AutoOff) * time.Second
+		offAt = scheduleAutoOff(found.ID, found.Name, delay, found.OffSteps).Unix()
+		fmt.Printf("%s Scheduled auto-off for %q in %s\n", ts(), found.Name, delay)
+	}
+	if found.Toggle && newState == "off" {
+		cancelAutoOff(found.ID)
+	}
+
+	if warnMsg != "" {
+		json.NewEncoder(w).Encode(response{Status: "warning", Message: warnMsg, State: newState, AutoOffAt: offAt})
+		return
 	}
 
 	var msg string
@@ -479,7 +551,7 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		msg = found.Name + " executed successfully"
 	}
-	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg, State: newState})
+	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg, State: newState, AutoOffAt: offAt})
 }
 
 func statusHandler(w http.ResponseWriter, r *http.Request) {
@@ -508,7 +580,13 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 	if toggleIsOn(found, out, err) {
 		state = "on"
 	}
-	json.NewEncoder(w).Encode(response{Status: "ok", State: state})
+	resp := response{Status: "ok", State: state}
+	if state == "on" {
+		resp.AutoOffAt = autoOffAt(id)
+	} else {
+		cancelAutoOff(id)
+	}
+	json.NewEncoder(w).Encode(resp)
 }
 
 func main() {
