@@ -445,6 +445,18 @@ func actionsHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(actions)
 }
 
+// findAction returns the action with the given id, or nil if none matches.
+func findAction(id string) *Action {
+	actionsMu.RLock()
+	defer actionsMu.RUnlock()
+	for i := range actions {
+		if actions[i].ID == id {
+			return &actions[i]
+		}
+	}
+	return nil
+}
+
 func runHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -453,16 +465,7 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	id := strings.TrimPrefix(r.URL.Path, "/api/run/")
-
-	actionsMu.RLock()
-	var found *Action
-	for i := range actions {
-		if actions[i].ID == id {
-			found = &actions[i]
-			break
-		}
-	}
-	actionsMu.RUnlock()
+	found := findAction(id)
 
 	if found == nil {
 		w.WriteHeader(http.StatusNotFound)
@@ -558,16 +561,7 @@ func statusHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	id := strings.TrimPrefix(r.URL.Path, "/api/status/")
-
-	actionsMu.RLock()
-	var found *Action
-	for i := range actions {
-		if actions[i].ID == id {
-			found = &actions[i]
-			break
-		}
-	}
-	actionsMu.RUnlock()
+	found := findAction(id)
 
 	if found == nil || !found.Toggle {
 		w.WriteHeader(http.StatusNotFound)
