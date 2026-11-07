@@ -187,6 +187,107 @@
       to   { opacity: 1; transform: translateX(0); }
     }
 
+    .picker-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(0,0,0,0.6);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      animation: fadeIn 0.2s ease;
+    }
+
+    .picker {
+      background: #222;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 20px;
+      padding: 24px;
+      width: 100%;
+      max-width: 480px;
+      max-height: calc(100vh - 40px);
+      overflow-y: auto;
+      box-shadow: 0 16px 48px rgba(0,0,0,0.5);
+    }
+
+    @media (max-width: 480px) {
+      .picker-backdrop { align-items: flex-end; padding: 12px; }
+      .picker { padding: 20px; border-radius: 16px; }
+    }
+
+    .picker-title {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      color: #888;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+
+    .picker-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .picker-option {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 16px 18px;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 12px;
+      background: rgba(255,255,255,0.04);
+      color: #fff;
+      font-family: 'Inter', system-ui, sans-serif;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .picker-option:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--btn-color, #e94560) 18%, transparent);
+      border-color: color-mix(in srgb, var(--btn-color, #e94560) 50%, transparent);
+    }
+
+    .picker-option:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .picker-label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .picker-detail {
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: #999;
+      word-break: break-word;
+    }
+
+    .picker-cancel {
+      margin-top: 14px;
+      width: 100%;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      background: transparent;
+      color: #888;
+      font-family: 'Inter', system-ui, sans-serif;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .picker-cancel:hover { color: #ccc; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to   { opacity: 1; }
+    }
+
     .footer {
       margin-top: auto;
       padding-top: 48px;
@@ -292,6 +393,16 @@
               return;
             }
 
+            if (a.pick) {
+              if (a.color_on) {
+                btn.style.background = a.color_on;
+                btn.style.setProperty('--btn-color', a.color_on);
+              }
+              btn.addEventListener('click', function() { pickAction(a, btn); });
+              grid.appendChild(btn);
+              return;
+            }
+
             if (a.color_on) {
               btn.style.background = a.color_on;
               btn.style.setProperty('--btn-color', a.color_on);
@@ -341,6 +452,102 @@
         btn.disabled = false;
         btn.textContent = originalText;
       }, COOLDOWN);
+    }
+
+    // Pick actions: load choices, then run with the chosen one. A single
+    // choice runs straight away; two or more open the picker.
+    async function pickAction(a, btn) {
+      btn.disabled = true;
+      btn.textContent = 'Loading…';
+      try {
+        var res = await fetch('/api/options/' + a.id);
+        var data = await res.json();
+        if (!res.ok) {
+          showToast(data.message, 'error');
+        } else if (!data.options || data.options.length === 0) {
+          showToast(a.pick_empty || 'Nothing to choose from', 'warning');
+        } else if (data.options.length === 1) {
+          await runPick(a, btn, data.options[0].id);
+        } else {
+          openPicker(a, btn, data.options);
+          return;
+        }
+      } catch (e) {
+        showToast('Network error: ' + e.message, 'error');
+      }
+      btn.disabled = false;
+      btn.textContent = a.name;
+    }
+
+    async function runPick(a, btn, optionId) {
+      btn.disabled = true;
+      btn.textContent = 'Running...';
+      try {
+        var res = await fetch('/api/run/' + a.id + '?option=' + encodeURIComponent(optionId), { method: 'POST' });
+        var data = await res.json();
+        showToast(data.message, !res.ok ? 'error' : (data.status === 'warning' ? 'warning' : 'ok'));
+      } catch (e) {
+        showToast('Network error: ' + e.message, 'error');
+      }
+      btn.disabled = false;
+      btn.textContent = a.name;
+    }
+
+    function openPicker(a, btn, options) {
+      var backdrop = document.createElement('div');
+      backdrop.className = 'picker-backdrop';
+      var box = document.createElement('div');
+      box.className = 'picker';
+      if (a.color_on) box.style.setProperty('--btn-color', a.color_on);
+
+      var title = document.createElement('div');
+      title.className = 'picker-title';
+      title.textContent = a.pick_title || a.name;
+      box.appendChild(title);
+
+      var list = document.createElement('div');
+      list.className = 'picker-list';
+      box.appendChild(list);
+
+      function close() {
+        document.removeEventListener('keydown', onKey);
+        backdrop.remove();
+        btn.disabled = false;
+        btn.textContent = a.name;
+      }
+      function onKey(e) { if (e.key === 'Escape') close(); }
+
+      options.forEach(function(o) {
+        var opt = document.createElement('button');
+        opt.className = 'picker-option';
+        var label = document.createElement('div');
+        label.className = 'picker-label';
+        label.textContent = o.label;
+        opt.appendChild(label);
+        if (o.detail) {
+          var detail = document.createElement('div');
+          detail.className = 'picker-detail';
+          detail.textContent = o.detail;
+          opt.appendChild(detail);
+        }
+        opt.addEventListener('click', function() {
+          document.removeEventListener('keydown', onKey);
+          backdrop.remove();
+          runPick(a, btn, o.id);
+        });
+        list.appendChild(opt);
+      });
+
+      var cancel = document.createElement('button');
+      cancel.className = 'picker-cancel';
+      cancel.textContent = 'Cancel';
+      cancel.addEventListener('click', close);
+      box.appendChild(cancel);
+
+      backdrop.addEventListener('click', function(e) { if (e.target === backdrop) close(); });
+      document.addEventListener('keydown', onKey);
+      backdrop.appendChild(box);
+      document.body.appendChild(backdrop);
     }
 
     function fmtCountdown(sec) {

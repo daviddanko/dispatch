@@ -42,6 +42,12 @@ var (
 
 var placeholderPattern = regexp.MustCompile(`\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}`)
 
+// optionIDPattern limits picked option ids to characters that are safe to
+// splice into a URL or a shell command unquoted.
+var optionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:@-]{1,128}$`)
+
+const optionPlaceholder = "{option}"
+
 func loadEnvFile() {
 	data, err := os.ReadFile(envPath)
 	if err != nil {
@@ -102,8 +108,12 @@ type Action struct {
 	AutoOff     int    `json:"-"`
 	Toggle      bool   `json:"toggle,omitempty"`
 	StatusMatch string `json:"-"`
+	Pick        bool   `json:"pick,omitempty"`
+	PickTitle   string `json:"pick_title,omitempty"`
+	PickEmpty   string `json:"pick_empty,omitempty"`
 	Steps       []Step `json:"-"`
 	StatusStep  Step   `json:"-"`
+	OptionsStep Step   `json:"-"`
 	OnSteps     []Step `json:"-"`
 	OffSteps    []Step `json:"-"`
 }
@@ -135,6 +145,17 @@ type actionFileEntry struct {
 	StepsOn     []Step `json:"steps_on"`
 	CmdOff      string `json:"cmd_off"`
 	StepsOff    []Step `json:"steps_off"`
+	OptionsCmd  string `json:"options_cmd"`
+	OptionsAuth string `json:"options_auth"`
+	PickTitle   string `json:"pick_title"`
+	PickEmpty   string `json:"pick_empty"`
+}
+
+// pickOption is one choice returned by a pick action's options_cmd.
+type pickOption struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type response struct {
@@ -265,6 +286,12 @@ func loadConfig() error {
 			offSteps = buildSteps(a.CmdOff, "", "", "", a.Host, "", "", a.StepsOff, a.Host)
 		}
 
+		pick := a.OptionsCmd != "" && !toggle
+		var optionsStep Step
+		if pick {
+			optionsStep = Step{Cmd: a.OptionsCmd, Method: "GET", Host: a.Host, Auth: a.OptionsAuth}
+		}
+
 		newActions = append(newActions, Action{
 			ID:          a.ID,
 			Name:        a.Name,
@@ -279,8 +306,12 @@ func loadConfig() error {
 			AutoOff:     a.AutoOff,
 			Toggle:      toggle,
 			StatusMatch: a.StatusMatch,
+			Pick:        pick,
+			PickTitle:   a.PickTitle,
+			PickEmpty:   a.PickEmpty,
 			Steps:       steps,
 			StatusStep:  statusStep,
+			OptionsStep: optionsStep,
 			OnSteps:     onSteps,
 			OffSteps:    offSteps,
 		})
@@ -474,6 +505,15 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	steps := found.Steps
+	if found.Pick {
+		option := r.URL.Query().Get("option")
+		if !optionIDPattern.MatchString(option) {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(response{Status: "error", Message: "Missing or invalid option"})
+			return
+		}
+		steps = withOption(steps, option)
+	}
 	newState := ""
 	if found.Toggle {
 		statusOut, statusErr := runStep(found.StatusStep)
@@ -557,6 +597,54 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response{Status: "ok", Message: msg, State: newState, AutoOffAt: offAt})
 }
 
+// withOption returns a copy of steps with {option} replaced by the picked id.
+func withOption(steps []Step, option string) []Step {
+	out := make([]Step, len(steps))
+	for i, s := range steps {
+		s.Cmd = strings.ReplaceAll(s.Cmd, optionPlaceholder, option)
+		s.Body = strings.ReplaceAll(s.Body, optionPlaceholder, option)
+		out[i] = s
+	}
+	return out
+}
+
+// optionsHandler runs a pick action's options_cmd and returns its choices.
+// The command must output a JSON array of {"id","label","detail"}.
+func optionsHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	id := strings.TrimPrefix(r.URL.Path, "/api/options/")
+	found := findAction(id)
+	if found == nil || !found.Pick {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(response{Status: "error", Message: "Pick action not found"})
+		return
+	}
+
+	out, err := runStep(found.OptionsStep)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(response{Status: "error", Message: "Loading options failed: " + summarize(err.Error())})
+		return
+	}
+	var opts []pickOption
+	if err := json.Unmarshal([]byte(out), &opts); err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		json.NewEncoder(w).Encode(response{Status: "error", Message: "Options are not a JSON array of {id, label}: " + summarize(err.Error())})
+		return
+	}
+	valid := make([]pickOption, 0, len(opts))
+	for _, o := range opts {
+		if optionIDPattern.MatchString(o.ID) {
+			if o.Label == "" {
+				o.Label = o.ID
+			}
+			valid = append(valid, o)
+		}
+	}
+	json.NewEncoder(w).Encode(map[string]any{"status": "ok", "options": valid})
+}
+
 func statusHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
@@ -615,6 +703,7 @@ func main() {
 	http.HandleFunc("/api/actions", actionsHandler)
 	http.HandleFunc("/api/run/", runHandler)
 	http.HandleFunc("/api/status/", statusHandler)
+	http.HandleFunc("/api/options/", optionsHandler)
 	http.HandleFunc("/dispatch.png", func(w http.ResponseWriter, r *http.Request) {
 		data, err := assets.ReadFile("assets/dispatch.png")
 		if err != nil {

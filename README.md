@@ -30,6 +30,7 @@ Define your actions in a JSON file. Dispatch hot-reloads it and exposes each act
 - **SSH actions** — run commands on a remote host (defaults to your router)
 - **HTTP actions** — call any URL with GET, POST, custom headers, and Basic Auth
 - **Multi-step sequences** — chain SSH and HTTP calls into a single action
+- **Pick actions** — load a list of choices and pick one before running (e.g. which Plex stream to stop)
 - **Countdown timers** — optional per-action timer displayed in the UI
 - **Warn conditions** — show a warning instead of an error when an expected message is returned
 - **Hot-reload** — edit `actions.json` and changes apply within 5 seconds, no restart needed
@@ -155,6 +156,36 @@ A single stateful button that shows red/purple based on a status check, with its
 
 `status_cmd` is polled on page load (and after each click) to color the button — output `true` means on (purple), anything else (including a failed/erroring command, e.g. container doesn't exist) means off (red). Clicking the button runs `cmd_on`/`steps_on` if currently off, or `cmd_off`/`steps_off` if currently on. `name` is used for log lines and toast messages ("Stirling PDF started"/"stopped"); `name_on`/`name_off` override the button label per state.
 
+### Pick action
+
+A button that first asks *which one*. `options_cmd` (HTTP(S) URL or SSH command) must return a JSON array of choices; Dispatch shows them in a picker, then runs the action with `{option}` replaced by the chosen `id` (in `cmd`/`steps` and `body`). With exactly one choice it runs straight away; with none it shows `pick_empty`.
+
+```json
+[
+  {
+    "id": "plex-stop",
+    "name": "Stop Plex Stream",
+    "group": "Media",
+    "pick_title": "Which stream?",
+    "pick_empty": "Nothing is playing",
+    "options_cmd": "http://controllarr:5678/plex/sessions?user=someone",
+    "cmd": "http://controllarr:5678/plex/stop?session={option}",
+    "method": "POST"
+  }
+]
+```
+
+Expected `options_cmd` output:
+
+```json
+[
+  { "id": "12", "label": "The Office · S01E02 · Diversity Day", "detail": "Living Room · 10:12 / 22:00" },
+  { "id": "15", "label": "Heat (1995)", "detail": "iPhone · 1:01:40 / 2:50:00 · paused" }
+]
+```
+
+Option ids may only contain letters, digits and `. _ : @ -`, so they are safe to put in a URL or shell command.
+
 ### With a countdown timer
 
 ```json
@@ -193,6 +224,9 @@ A single stateful button that shows red/purple based on a status check, with its
 | `cmd_on` / `steps_on` | No* | Command(s) run when the toggle is off and gets clicked. *Required for toggle actions |
 | `cmd_off` / `steps_off` | No* | Command(s) run when the toggle is on and gets clicked. *Required for toggle actions |
 | `auto_off` | No | Toggle-only. Seconds after a successful turn-on to automatically run the off steps. Handled in-process by Dispatch, so it survives the SSH session (but not a Dispatch restart within the window) |
+| `options_cmd` | No | Presence makes this a pick action. SSH command or HTTP(S) URL that returns a JSON array of `{"id","label","detail"}`; the chosen `id` replaces `{option}` in the action's steps |
+| `options_auth` | No | Basic auth for `options_cmd`, `user:password` form |
+| `pick_title` / `pick_empty` | No | Pick-only. Picker heading (default: `name`) and the message shown when there is nothing to choose |
 | `name_on` / `name_off` | No | Toggle-only. Overrides the button label per state (default: `name` for both) |
 | `color_on` / `color_off` | No | Overrides the button background color (default: dark blue on / red off for toggles, red for regular buttons). Toggle actions use both per state; regular actions only look at `color_on` |
 
@@ -211,5 +245,7 @@ A single stateful button that shows red/purple based on a status check, with its
 - `GET /api/actions` — list all configured actions
 - `POST /api/run/{id}` — run an action by ID (for toggle actions, runs whichever of `cmd_on`/`cmd_off` applies)
 - `GET /api/status/{id}` — current on/off state of a toggle action
+- `GET /api/options/{id}` — choices for a pick action
+- `POST /api/run/{id}?option={choice}` — run a pick action with the chosen option
 - `GET /api/version` — current version
 - `GET /health` — health check (`200 OK`)
