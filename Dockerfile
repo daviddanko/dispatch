@@ -7,7 +7,7 @@ COPY assets/ assets/
 
 RUN CGO_ENABLED=0 go build -ldflags "-s -w" -o /dispatch .
 
-FROM alpine:3.21
+FROM alpine:3.25
 RUN apk add --no-cache openssh-client
 COPY --from=builder /dispatch /dispatch
 

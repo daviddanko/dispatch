@@ -397,6 +397,10 @@ func sshCmd(command, host string) (string, error) {
 	args := []string{
 		"-o", "StrictHostKeyChecking=no",
 		"-o", "ConnectTimeout=5",
+		// OpenSSH 10.1+ warns on stderr about servers without post-quantum key
+		// exchange. Output is read with stderr, so the warning would show up in
+		// results and break options_cmd's JSON.
+		"-o", "WarnWeakCrypto=no",
 		target,
 		command,
 	}
